@@ -1,10 +1,92 @@
 "use client";
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Gauge, Zap, Activity, ShieldAlert, Navigation, Settings2, Power, BatteryCharging } from "lucide-react";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 export default function Home() {
   const [throttle, setThrottle] = useState(0);
   const [brake, setBrake] = useState(100);
+  const [speed, setSpeed] = useState(0);
+  const [weight, setWeight] = useState(1500);
+  const [telemetry, setTelemetry] = useState<any[]>([]);
+
+  const speedRef = useRef(0);
+  const powerRef = useRef(0);
+
+  useEffect(() => {
+    const dt = 0.1; // 100ms step
+    const interval = setInterval(() => {
+      setSpeed(prev => {
+        // Tractive effort curve: Train motors have constant force at low speeds (grip limited) 
+        // and constant power at high speeds (effort drops as speed increases: F = P/v)
+        const maxTraction = 400; // kN (Maximum starting grip)
+        const maxPower = 8000; // kW (Locomotive engine power)
+        
+        const speed_ms = prev / 3.6; // km/h to m/s
+        
+        // In real locomotives, the throttle "notch" directly sets the engine power limit
+        const currentPower = maxPower * (throttle / 100);
+        // It also sets the maximum starting current (grip limit)
+        const startingGrip = maxTraction * (throttle / 100);
+        
+        // Actual Tractive Effort formula: F = P / v, capped by starting grip
+        let tractionForce = 0;
+        if (throttle > 0) {
+            tractionForce = speed_ms < 0.1 
+                ? startingGrip 
+                : Math.min(startingGrip, currentPower / Math.max(0.1, speed_ms));
+        }
+        
+        const maxBraking = 600; // kN
+        const brakingForce = (brake / 100) * maxBraking;
+        
+        // Realistic Train Resistance (Davis Equation approximation)
+        // A (journal/bearing friction) + B (flange friction) * v + C (air resistance) * v^2
+        // Rolling friction (A and B) scales linearly with train weight.
+        const rollingFriction = 0.01 * weight; 
+        const flangeFriction = 0.0002 * weight * prev;
+        const airResistance = 0.005 * prev * prev;
+        
+        const drag = rollingFriction + flangeFriction + airResistance; 
+        
+        let netForce = tractionForce - drag;
+        
+        if (prev > 0) {
+          netForce -= brakingForce;
+        } else if (netForce < 0) {
+          netForce = 0; // Prevent moving backward from braking or drag
+        }
+
+        // F (kN) / m (t) = a (m/s^2)
+        const acceleration = netForce / weight; 
+        const acc_kmh_s = acceleration * 3.6; // convert to km/h/s
+        
+        const newSpeed = Math.max(0, prev + acc_kmh_s * dt);
+        speedRef.current = newSpeed;
+        powerRef.current = currentPower;
+        return newSpeed;
+      });
+    }, 100);
+    return () => clearInterval(interval);
+  }, [throttle, brake, weight]);
+
+  // Telemetry Loop
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTelemetry(prev => {
+        const now = new Date();
+        const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+        const newPoint = {
+          time: timeStr,
+          speed: Math.round(speedRef.current),
+          power: Math.round(powerRef.current)
+        };
+        const newTel = [...prev, newPoint];
+        return newTel.slice(-60); // Keep last 60 seconds
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   return (
     <div className="h-[100dvh] overflow-hidden bg-black text-slate-100 font-sans p-4 md:p-6 flex flex-col gap-4">
@@ -38,11 +120,11 @@ export default function Home() {
           </div>
           <div className="mt-4">
             <div className="flex items-end gap-2">
-              <span className="text-4xl font-light tabular-nums">{Math.round(throttle * 1.5)}</span>
+              <span className="text-4xl font-light tabular-nums">{Math.round(speed)}</span>
               <span className="text-sm text-slate-500 mb-1">km/h</span>
             </div>
             <div className="w-full bg-slate-900 border border-slate-800 h-2 rounded-sm mt-3 overflow-hidden">
-              <div className="bg-cyan-500 h-full transition-all duration-300 rounded-sm" style={{ width: `${(throttle * 1.5) / 1.5}%` }} />
+              <div className="bg-cyan-500 h-full transition-all duration-300 rounded-sm" style={{ width: `${Math.min(100, (speed / 160) * 100)}%` }} />
             </div>
           </div>
         </div>
@@ -101,6 +183,27 @@ export default function Home() {
 
       </section>
 
+      {/* Telemetry Graph */}
+      <section className="bg-black border border-slate-800 rounded-sm p-4 h-64 flex flex-col min-h-0">
+        <div className="flex items-center gap-2 mb-2">
+           <Activity className="text-slate-500 w-4 h-4" />
+           <h2 className="text-sm font-medium text-slate-300">Telemetry History</h2>
+        </div>
+        <div className="flex-1 w-full min-h-0">
+           <ResponsiveContainer width="100%" height="100%">
+             <LineChart data={telemetry} margin={{ top: 5, right: 0, left: -20, bottom: 0 }}>
+               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+               <XAxis dataKey="time" stroke="#475569" fontSize={10} tick={{fill: '#475569'}} tickLine={false} axisLine={false} />
+               <YAxis yAxisId="left" stroke="#06b6d4" fontSize={10} tick={{fill: '#06b6d4'}} tickLine={false} axisLine={false} />
+               <YAxis yAxisId="right" orientation="right" stroke="#f59e0b" fontSize={10} tick={{fill: '#f59e0b'}} tickLine={false} axisLine={false} />
+               <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', fontSize: '12px' }} itemStyle={{ color: '#e2e8f0' }} />
+               <Line yAxisId="left" type="monotone" dataKey="speed" stroke="#06b6d4" dot={false} strokeWidth={2} name="Speed (km/h)" isAnimationActive={false} />
+               <Line yAxisId="right" type="monotone" dataKey="power" stroke="#f59e0b" dot={false} strokeWidth={2} name="Power (kW)" isAnimationActive={false} />
+             </LineChart>
+           </ResponsiveContainer>
+        </div>
+      </section>
+
       {/* Bottom Half: Controls */}
       <section className="bg-black border border-slate-800 rounded-sm p-6 flex flex-col justify-between min-h-0">
         <div className="flex items-center gap-2 mb-4">
@@ -108,60 +211,90 @@ export default function Home() {
           <h2 className="text-sm font-medium text-slate-300">Operator Controls</h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 flex-1">
+        <div className="flex justify-center gap-16 md:gap-32 flex-1 items-center">
           
           {/* Throttle Control */}
-          <div className="space-y-3 flex flex-col justify-center">
-            <div className="flex justify-between items-center">
+          <div className="flex flex-col items-center gap-4">
+            <div className="flex flex-col items-center gap-1">
               <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-widest">Master Controller</label>
               <span className="text-cyan-400 font-mono bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-sm text-xs">{throttle}%</span>
             </div>
-            <input 
-              type="range" 
-              min="0" 
-              max="100" 
-              value={throttle}
-              onChange={(e) => {
-                setThrottle(parseInt(e.target.value));
-                if (parseInt(e.target.value) > 0) setBrake(0);
-              }}
-              className="w-full h-1.5 bg-slate-800 appearance-none cursor-pointer accent-cyan-500 rounded-sm"
-            />
-            <div className="flex justify-between text-[10px] text-slate-600 font-medium px-1">
-              <span>0 (IDLE)</span>
-              <span>50</span>
-              <span>100 (MAX)</span>
+            <div className="flex items-center gap-4">
+              <div className="flex flex-col justify-between h-40 text-[10px] text-slate-600 font-medium py-1">
+                <span>MAX</span>
+                <span>75%</span>
+                <span>50%</span>
+                <span>25%</span>
+                <span>IDLE</span>
+              </div>
+              <input 
+                type="range" 
+                min="0" 
+                max="100" 
+                step="25"
+                value={throttle}
+                onChange={(e) => {
+                  setThrottle(parseInt(e.target.value));
+                  if (parseInt(e.target.value) > 0) setBrake(0);
+                }}
+                style={{ WebkitAppearance: 'slider-vertical', writingMode: 'bt-lr' }}
+                className="h-40 w-4 bg-slate-800 cursor-pointer accent-cyan-500 rounded-sm"
+              />
             </div>
           </div>
 
           {/* Brake Control */}
-          <div className="space-y-3 flex flex-col justify-center">
-             <div className="flex justify-between items-center">
+          <div className="flex flex-col items-center gap-4">
+             <div className="flex flex-col items-center gap-1">
               <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-widest">Pneumatic Brake</label>
               <span className="text-rose-400 font-mono bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-sm text-xs">{brake}%</span>
             </div>
-            <input 
-              type="range" 
-              min="0" 
-              max="100" 
-              value={brake}
-              onChange={(e) => {
-                setBrake(parseInt(e.target.value));
-                if (parseInt(e.target.value) > 0) setThrottle(0);
-              }}
-              className="w-full h-1.5 bg-slate-800 appearance-none cursor-pointer accent-rose-500 rounded-sm"
-            />
-            <div className="flex justify-between text-[10px] text-slate-600 font-medium px-1">
-              <span>RELEASED</span>
-              <span>APPLICATION</span>
-              <span>EMERGENCY</span>
+            <div className="flex items-center gap-4">
+              <input 
+                type="range" 
+                min="0" 
+                max="100" 
+                step="25"
+                value={brake}
+                onChange={(e) => {
+                  setBrake(parseInt(e.target.value));
+                  if (parseInt(e.target.value) > 0) setThrottle(0);
+                }}
+                style={{ WebkitAppearance: 'slider-vertical', writingMode: 'bt-lr' }}
+                className="h-40 w-4 bg-slate-800 cursor-pointer accent-rose-500 rounded-sm"
+              />
+              <div className="flex flex-col justify-between h-40 text-[10px] text-slate-600 font-medium py-1 text-right">
+                <span>EMERG.</span>
+                <span>75%</span>
+                <span>50%</span>
+                <span>25%</span>
+                <span>REL.</span>
+              </div>
             </div>
           </div>
 
         </div>
 
-        <div className="mt-6 flex flex-col md:flex-row gap-3 pt-4 border-t border-slate-900">
-          <button className="flex-1 bg-black hover:bg-slate-900 text-slate-300 py-3 rounded-sm flex items-center justify-center gap-2 transition-colors border border-slate-800">
+        <div className="mt-6 pt-4 border-t border-slate-900 flex flex-col gap-4">
+          
+          <div className="flex flex-col items-center">
+            <div className="flex justify-between w-full max-w-md items-center mb-2">
+              <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-widest">Train Weight (Tons)</label>
+              <span className="text-amber-400 font-mono text-xs">{weight} t</span>
+            </div>
+            <input 
+              type="range"
+              min="500"
+              max="5000"
+              step="100"
+              value={weight}
+              onChange={(e) => setWeight(parseInt(e.target.value))}
+              className="w-full max-w-md h-1.5 bg-slate-800 appearance-none cursor-pointer accent-amber-500 rounded-sm"
+            />
+          </div>
+
+          <div className="flex flex-col md:flex-row gap-3 mt-2">
+            <button className="flex-1 bg-black hover:bg-slate-900 text-slate-300 py-3 rounded-sm flex items-center justify-center gap-2 transition-colors border border-slate-800">
             <Power className="w-4 h-4 text-emerald-500" />
             <span className="text-xs uppercase tracking-wider font-semibold">Main Switch</span>
           </button>
@@ -173,6 +306,7 @@ export default function Home() {
             <ShieldAlert className="w-4 h-4 text-rose-500" />
             <span className="text-xs uppercase tracking-wider font-semibold">Emergency Stop</span>
           </button>
+        </div>
         </div>
       </section>
     </div>
