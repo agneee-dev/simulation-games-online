@@ -9,6 +9,7 @@ export default function MeterCard({
   progress,
   progressColorClass,
   subtext,
+  className,
 }: {
   title: string;
   icon: React.ReactNode;
@@ -18,9 +19,10 @@ export default function MeterCard({
   progress?: number;
   progressColorClass?: string;
   subtext?: React.ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="bg-black border border-slate-800 rounded-sm p-2 flex flex-col justify-between hover:bg-slate-900 transition-colors">
+    <div className={`bg-black border border-slate-800 rounded-sm p-2 flex flex-col justify-between hover:bg-slate-900 transition-colors ${className || ''}`}>
       <div className="flex justify-between items-start">
         <div className={`p-2 bg-slate-900 rounded-sm border border-slate-800 ${iconColorClass}`}>
           {icon}
