@@ -12,6 +12,8 @@ export default function Home() {
   const [weight, setWeight] = useState(1500);
   const [baseTraction, setBaseTraction] = useState(0);
   const [stepTraction, setStepTraction] = useState(2000);
+  const [overheadPower, setOverheadPower] = useState(25000);
+  const [poweredAxlesPercent, setPoweredAxlesPercent] = useState(20);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [telemetry, setTelemetry] = useState<any[]>([]);
 
@@ -36,16 +38,21 @@ export default function Home() {
         const speed_ms = prev / 3.6; // km/h to m/s
         
         // In real locomotives, the throttle "notch" directly sets the engine power limit
-        const currentPower = throttle > 0 ? baseTraction + (throttle / 25) * stepTraction : 0;
-        // It also sets the maximum starting current (grip limit)
-        const startingGrip = currentPower / 20;
+        const enginePowerLimit = baseTraction + (throttle / 25) * stepTraction;
+        // The overhead gives constant power, it never supplies infinite power. Engine output is capped by overhead.
+        const currentPower = throttle > 0 ? Math.min(enginePowerLimit, overheadPower) : 0;
+        
+        // Calculate maximum grip based on Adhesive Weight (weight resting on powered axles)
+        const adhesiveWeight = weight * (poweredAxlesPercent / 100);
+        // Steel-on-steel adhesion coefficient is approx 0.3. Force (kN) = mass (t) * g (9.81) * adhesion (0.3)
+        const startingGrip = adhesiveWeight * 9.81 * 0.3;
         
         // Actual Tractive Effort formula: F = P / v, capped by starting grip
         let tractionForce = 0;
         let effectivePower = 0;
         if (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) {
             tractionForce = speed_ms < 0.1 
-                ? startingGrip 
+                ? Math.min(startingGrip, currentPower * 10) // Small arbitrary multiplier for very low speeds to avoid 0 power issues
                 : Math.min(startingGrip, currentPower / Math.max(0.1, speed_ms));
             effectivePower = currentPower;
         }
@@ -81,7 +88,7 @@ export default function Home() {
       });
     }, 100);
     return () => clearInterval(interval);
-  }, [throttle, brake, weight, mainSwitch, leadPanto, rearPanto, baseTraction, stepTraction]);
+  }, [throttle, brake, weight, mainSwitch, leadPanto, rearPanto, baseTraction, stepTraction, overheadPower, poweredAxlesPercent]);
 
   // Telemetry Loop
   useEffect(() => {
@@ -115,7 +122,7 @@ export default function Home() {
       title: "Traction",
       icon: <Zap className="w-5 h-5" />,
       iconColorClass: "!text-amber-400",
-      value: (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) ? ((baseTraction + (throttle / 25) * stepTraction) / 20).toFixed(1) : 0,
+      value: (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) ? (Math.min(baseTraction + (throttle / 25) * stepTraction, overheadPower) / 20).toFixed(1) : 0,
       unit: "kN",
       subtext: (
         <p className="text-[11px] text-emerald-500 mt-2 flex items-center gap-1">
@@ -156,9 +163,9 @@ export default function Home() {
       title: "Power Draw",
       icon: <BatteryCharging className="w-5 h-5" />,
       iconColorClass: "!text-blue-400",
-      value: (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) ? Math.round(baseTraction + (throttle / 25) * stepTraction) : 0,
+      value: (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) ? Math.round(Math.min(baseTraction + (throttle / 25) * stepTraction, overheadPower)) : 0,
       unit: "kW",
-      progress: (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) ? throttle : 0,
+      progress: (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) ? (Math.min(baseTraction + (throttle / 25) * stepTraction, overheadPower) / overheadPower) * 100 : 0,
       progressColorClass: "bg-blue-500",
       subtext: (
         <p className={`text-[11px] mt-2 flex items-center gap-1 ${(leadPanto || rearPanto) ? 'text-blue-500' : 'text-slate-500'}`}>
@@ -278,6 +285,22 @@ export default function Home() {
                 <span className="text-emerald-400 font-mono">{stepTraction} kW</span>
               </div>
               <input type="range" min="500" max="4000" step="100" value={stepTraction} onChange={(e) => setStepTraction(parseInt(e.target.value))} className="w-full accent-emerald-500" />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-xs text-slate-400">
+                <label>Overhead Power (kW)</label>
+                <span className="text-purple-400 font-mono">{overheadPower} kW</span>
+              </div>
+              <input type="range" min="5000" max="50000" step="1000" value={overheadPower} onChange={(e) => setOverheadPower(parseInt(e.target.value))} className="w-full accent-purple-500" />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-xs text-slate-400">
+                <label>Powered Axles (%)</label>
+                <span className="text-pink-400 font-mono">{poweredAxlesPercent}%</span>
+              </div>
+              <input type="range" min="5" max="100" step="5" value={poweredAxlesPercent} onChange={(e) => setPoweredAxlesPercent(parseInt(e.target.value))} className="w-full accent-pink-500" />
             </div>
           </div>
         )}
