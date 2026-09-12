@@ -4,16 +4,19 @@ import { Gauge, Zap, Activity, ShieldAlert, Navigation, Settings2, Power, Batter
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 import MeterCard from '../components/MeterCard';
+import Speedometer from '../components/Speedometer';
+import SignalDisplay from '../components/SignalDisplay';
+import { useTrainPhysics } from '../hooks/useTrainPhysics';
 
 export default function Home() {
   const [throttle, setThrottle] = useState(0);
   const [brake, setBrake] = useState(100);
-  const [speed, setSpeed] = useState(0);
   const [weight, setWeight] = useState(1500);
   const [baseTraction, setBaseTraction] = useState(0);
   const [stepTraction, setStepTraction] = useState(2000);
   const [overheadPower, setOverheadPower] = useState(25000);
   const [poweredAxlesPercent, setPoweredAxlesPercent] = useState(20);
+  const [signalAspect, setSignalAspect] = useState<'green' | 'yellow' | 'double-yellow' | 'red'>('green');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [telemetry, setTelemetry] = useState<any[]>([]);
 
@@ -23,72 +26,18 @@ export default function Home() {
   const [headlights, setHeadlights] = useState(false);
   const [sideLights, setSideLights] = useState(false);
 
-  const speedRef = useRef(0);
-  const powerRef = useRef(0);
-
-  useEffect(() => {
-    const dt = 0.1; // 100ms step
-    const interval = setInterval(() => {
-      setSpeed(prev => {
-        // Tractive effort curve: Train motors have constant force at low speeds (grip limited) 
-        // and constant power at high speeds (effort drops as speed increases: F = P/v)
-        const maxTraction = 400; // kN (Maximum starting grip)
-        const maxPower = 8000; // kW (Locomotive engine power)
-        
-        const speed_ms = prev / 3.6; // km/h to m/s
-        
-        // In real locomotives, the throttle "notch" directly sets the engine power limit
-        const enginePowerLimit = baseTraction + (throttle / 25) * stepTraction;
-        // The overhead gives constant power, it never supplies infinite power. Engine output is capped by overhead.
-        const currentPower = throttle > 0 ? Math.min(enginePowerLimit, overheadPower) : 0;
-        
-        // Calculate maximum grip based on Adhesive Weight (weight resting on powered axles)
-        const adhesiveWeight = weight * (poweredAxlesPercent / 100);
-        // Steel-on-steel adhesion coefficient is approx 0.3. Force (kN) = mass (t) * g (9.81) * adhesion (0.3)
-        const startingGrip = adhesiveWeight * 9.81 * 0.3;
-        
-        // Actual Tractive Effort formula: F = P / v, capped by starting grip
-        let tractionForce = 0;
-        let effectivePower = 0;
-        if (throttle > 0 && mainSwitch && (leadPanto || rearPanto)) {
-            tractionForce = speed_ms < 0.1 
-                ? Math.min(startingGrip, currentPower * 10) // Small arbitrary multiplier for very low speeds to avoid 0 power issues
-                : Math.min(startingGrip, currentPower / Math.max(0.1, speed_ms));
-            effectivePower = currentPower;
-        }
-        
-        const maxBraking = 600; // kN
-        const brakingForce = (brake / 100) * maxBraking;
-        
-        // Realistic Train Resistance (Davis Equation approximation)
-        // A (journal/bearing friction) + B (flange friction) * v + C (air resistance) * v^2
-        // Rolling friction (A and B) scales linearly with train weight.
-        const rollingFriction = 0.01 * weight; 
-        const flangeFriction = 0.0002 * weight * prev;
-        const airResistance = 0.005 * prev * prev;
-        
-        const drag = rollingFriction + flangeFriction + airResistance; 
-        
-        let netForce = tractionForce - drag;
-        
-        if (prev > 0) {
-          netForce -= brakingForce;
-        } else if (netForce < 0) {
-          netForce = 0; // Prevent moving backward from braking or drag
-        }
-
-        // F (kN) / m (t) = a (m/s^2)
-        const acceleration = netForce / weight; 
-        const acc_kmh_s = acceleration * 3.6; // convert to km/h/s
-        
-        const newSpeed = Math.max(0, prev + acc_kmh_s * dt);
-        speedRef.current = newSpeed;
-        powerRef.current = effectivePower;
-        return newSpeed;
-      });
-    }, 100);
-    return () => clearInterval(interval);
-  }, [throttle, brake, weight, mainSwitch, leadPanto, rearPanto, baseTraction, stepTraction, overheadPower, poweredAxlesPercent]);
+  const { speed, speedRef, powerRef } = useTrainPhysics({
+    throttle,
+    brake,
+    weight,
+    mainSwitch,
+    leadPanto,
+    rearPanto,
+    baseTraction,
+    stepTraction,
+    overheadPower,
+    poweredAxlesPercent
+  });
 
   // Telemetry Loop
   useEffect(() => {
@@ -110,15 +59,6 @@ export default function Home() {
 
   const meters = [
     {
-      title: "Speed",
-      icon: <Gauge className="w-5 h-5" />,
-      iconColorClass: "!text-cyan-400",
-      value: Math.round(speed),
-      unit: "km/h",
-      progress: (speed / 160) * 100,
-      progressColorClass: "bg-cyan-500",
-    },
-    {
       title: "Traction",
       icon: <Zap className="w-5 h-5" />,
       iconColorClass: "!text-amber-400",
@@ -129,16 +69,6 @@ export default function Home() {
           <Activity className="w-3 h-3" /> Optimal Output
         </p>
       ),
-    },
-    {
-      title: "Next Signal",
-      icon: <Navigation className="w-5 h-5" />,
-      iconColorClass: "!text-emerald-400",
-      value: "PROCEED",
-      subtext: (
-        <p className="text-xs text-slate-500 mt-1">Distance: 4.2 km</p>
-      ),
-      className: "row-span-2",
     },
     {
       title: "Brake Pipe",
@@ -302,6 +232,22 @@ export default function Home() {
               </div>
               <input type="range" min="5" max="100" step="5" value={poweredAxlesPercent} onChange={(e) => setPoweredAxlesPercent(parseInt(e.target.value))} className="w-full accent-pink-500" />
             </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-xs text-slate-400">
+                <label>Signal Aspect (Test)</label>
+                <span className="text-emerald-400 font-mono capitalize">{signalAspect}</span>
+              </div>
+              <select 
+                value={signalAspect} 
+                onChange={(e) => setSignalAspect(e.target.value as any)} 
+                className="w-full bg-slate-900 border border-slate-800 text-slate-300 text-xs p-1 rounded-sm focus:outline-none focus:border-slate-600"
+              >
+                <option value="green">Green (Proceed)</option>
+                <option value="yellow">Yellow (Caution)</option>
+                <option value="double-yellow">Double Yellow (Adv. Caution)</option>
+                <option value="red">Red (Danger)</option>
+              </select>
+            </div>
           </div>
         )}
       </div>
@@ -309,10 +255,9 @@ export default function Home() {
       {/* Top Half: Grid of Items */}
       <section className="grid grid-cols-6 grid-rows-2 gap-4 flex-1 min-h-0">
         
-        {meters.slice(0, 3).map((meter, i) => (
-          <MeterCard key={`meter-top-${i}`} {...meter} />
-        ))}
-
+        <Speedometer speed={speed} maxSpeed={160} />
+        <MeterCard {...meters[0]} />
+        <SignalDisplay aspect={signalAspect} distance="4.2 km" />
 
         {/* Telemetry Graph */}
         <div className="col-span-2 bg-black border border-slate-800 rounded-sm p-2 flex flex-col min-h-0">
@@ -330,14 +275,14 @@ export default function Home() {
              </ResponsiveContainer>
           </div>
         </div>
+        
+        <div className="bg-black border border-slate-800 rounded-sm min-h-0 hidden md:block" />
 
-        {meters.slice(3).map((meter, i) => (
+        {meters.slice(1).map((meter, i) => (
           <MeterCard key={`meter-bottom-${i}`} {...meter} />
         ))}
-        {/* Empty Cells */}
-        {Array.from({ length: Math.max(0, 6 - meters.slice(3).length) }).map((_, i) => (
-          <div key={`empty-${i}`} className="bg-black border border-slate-800 rounded-sm min-h-0" />
-        ))}
+        
+        <div className="bg-black border border-slate-800 rounded-sm min-h-0 hidden md:block" />
 
       </section>
 

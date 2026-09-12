@@ -22,7 +22,7 @@ export default function MeterCard({
   className?: string;
 }) {
   return (
-    <div className={`bg-black border border-slate-800 rounded-sm p-2 flex flex-col justify-between hover:bg-slate-900 transition-colors ${className || ''}`}>
+    <div className={`bg-black border border-slate-800 rounded-sm p-2 flex flex-col justify-between transition-colors ${className || ''}`}>
       <div className="flex justify-between items-start">
         <div className={`p-2 bg-slate-900 rounded-sm border border-slate-800 ${iconColorClass}`}>
           {icon}
